@@ -394,7 +394,8 @@ const RAW_TOOLS: Tool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        limit: { type: "number", description: "Maximum number of assignments to return" }
+        limit: { type: "number", description: "Maximum number of assignments to return" },
+        days_ahead: { type: "number", description: "Only include assignments due within this many days (default 7)" }
       },
       required: []
     }
@@ -1691,8 +1692,8 @@ export class CanvasMCPServer {
           }
 
           case "canvas_get_upcoming_assignments": {
-            const { limit = 10 } = args as { limit?: number };
-            const assignments = await this.client.getUpcomingAssignments(limit);
+            const { limit = 10, days_ahead = 7 } = args as { limit?: number; days_ahead?: number };
+            const assignments = await this.client.getUpcomingAssignments(limit, days_ahead);
             return {
               content: [{ type: "text", text: this.serializeToolOutput(assignments, includeRaw) }]
             };
