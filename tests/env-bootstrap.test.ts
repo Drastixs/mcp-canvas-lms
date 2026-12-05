@@ -9,12 +9,13 @@ vi.mock('../src/auth/token-refresh.js', () => ({
 vi.mock('../src/auth/token-store.js', () => ({
   loadTokens: vi.fn(() => null),
   saveTokens: vi.fn(),
+  clearAccessToken: vi.fn(),
 }));
 
 import { bootstrapTokensFromEnv } from '../src/auth/env-bootstrap.js';
 import { fetchMobileCredentials } from '../src/auth/mobile-verify.js';
 import { refreshAccessToken } from '../src/auth/token-refresh.js';
-import { loadTokens, saveTokens } from '../src/auth/token-store.js';
+import { clearAccessToken, loadTokens, saveTokens } from '../src/auth/token-store.js';
 
 describe('bootstrapTokensFromEnv', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -50,5 +51,16 @@ describe('bootstrapTokensFromEnv', () => {
     const env = { CANVAS_DOMAIN: 'canvas.example.edu', CANVAS_REFRESH_TOKEN: 'refresh-1' };
     expect(await bootstrapTokensFromEnv(env)).toBe(false);
     expect(refreshAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('clears a different account\'s access token before refreshing', async () => {
+    vi.mocked(loadTokens).mockReturnValueOnce({
+      canvas_domain: 'canvas.example.edu', access_token: 'old-access', refresh_token: 'refresh-old',
+      client_id: 'cid', client_secret: 'cs', obtained_at: '', last_refreshed_at: '',
+    });
+    vi.mocked(refreshAccessToken).mockRejectedValueOnce(new Error('rejected'));
+    const env = { CANVAS_DOMAIN: 'canvas.example.edu', CANVAS_REFRESH_TOKEN: 'refresh-new' };
+    await expect(bootstrapTokensFromEnv(env)).rejects.toThrow('rejected');
+    expect(clearAccessToken).toHaveBeenCalled();
   });
 });

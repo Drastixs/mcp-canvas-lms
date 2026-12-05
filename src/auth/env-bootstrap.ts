@@ -2,7 +2,7 @@
 
 import { fetchMobileCredentials } from './mobile-verify.js';
 import { refreshAccessToken } from './token-refresh.js';
-import { loadTokens, saveTokens } from './token-store.js';
+import { clearAccessToken, loadTokens, saveTokens } from './token-store.js';
 
 /**
  * Seeds the token store from CANVAS_REFRESH_TOKEN so hosts with ephemeral
@@ -15,6 +15,8 @@ export async function bootstrapTokensFromEnv(env: NodeJS.ProcessEnv = process.en
 
   const stored = loadTokens(domain);
   if (stored?.refresh_token === refreshToken && stored.access_token) return false;
+  // Never fall back to another account's access token if this refresh token is rejected.
+  if (stored && stored.refresh_token !== refreshToken) clearAccessToken();
 
   let clientId = env.CANVAS_CLIENT_ID;
   let clientSecret = env.CANVAS_CLIENT_SECRET;
