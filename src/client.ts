@@ -137,7 +137,10 @@ export class CanvasClient {
           config.__retryCount = config.__retryCount || 0;
           config.__retryCount++;
           
-          const delay = this.retryDelay * Math.pow(2, config.__retryCount - 1); // Exponential backoff
+          const retryAfter = error.response?.headers?.['retry-after'];
+          const delay = retryAfter
+            ? parseInt(retryAfter, 10)
+            : this.retryDelay * Math.pow(2, config.__retryCount - 1); // Exponential backoff
           console.error(`[Canvas API] Retrying request (${config.__retryCount}/${this.maxRetries}) after ${delay}ms`);
           
           await this.sleep(delay);
@@ -200,7 +203,9 @@ export class CanvasClient {
     if (!error.response) return true; // Network errors
     
     const status = error.response.status;
-    return status === 429 || status >= 500; // Rate limit or server errors
+    if (status === 429) return true; // Rate limited: always safe to retry
+    const method = error.config?.method?.toUpperCase();
+    return status >= 500 && (method === 'GET' || method === 'HEAD');
   }
 
   private sleep(ms: number): Promise<void> {
