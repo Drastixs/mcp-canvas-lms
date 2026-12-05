@@ -45,6 +45,16 @@ Add to your Claude Code or Claude Desktop MCP config:
 
 Then call `canvas_authenticate` once to log in. After that, all Canvas tools work automatically.
 
+### Ephemeral Hosts (Refresh Token via Env)
+
+On hosts where `~/.canvas-mcp/tokens.json` doesn't persist (cloud agents, CI), authenticate once on your own machine, then copy the permanent refresh token:
+
+```bash
+jq -r .refresh_token ~/.canvas-mcp/tokens.json
+```
+
+Set it as `CANVAS_REFRESH_TOKEN` (alongside `CANVAS_DOMAIN`). On startup the server exchanges it for an access token and seeds the token store, so no browser or Duo push is needed. `CANVAS_CLIENT_ID`/`CANVAS_CLIENT_SECRET` are optional; they are fetched from `mobile_verify` when unset.
+
 ### Manual API Token (Alternative)
 
 If you prefer not to use the OAuth flow, set `CANVAS_API_TOKEN` instead. Generate one at your Canvas instance under Settings > Access Tokens.
