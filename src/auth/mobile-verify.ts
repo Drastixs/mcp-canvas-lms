@@ -20,6 +20,7 @@ export async function fetchMobileCredentials(canvasDomain: string): Promise<Mobi
     headers: {
       'User-Agent': CANVAS_APP_UA,
     },
+    timeout: 15000,
   });
 
   const data = response.data;
