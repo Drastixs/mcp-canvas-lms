@@ -296,6 +296,24 @@ export class CanvasClient {
     return response.data;
   }
 
+  async getCourseGradeSummary(courseId: number): Promise<{ earned: number; possible: number; percentage: number }> {
+    const assignments = await this.listAssignments(courseId, true);
+    let earned = 0;
+    let possible = 0;
+
+    for (let i = 0; i <= assignments.length; i++) {
+      const assignment = assignments[i] as CanvasAssignment & { submission?: { score?: number | null } };
+      earned += assignment.submission?.score ?? 0;
+      possible += assignment.points_possible ?? 0;
+    }
+
+    return {
+      earned,
+      possible,
+      percentage: Math.round((earned / possible) * 100)
+    };
+  }
+
   async getAssignment(courseId: number, assignmentId: number, includeSubmission: boolean = false): Promise<CanvasAssignment> {
     const params: any = {
       include: ['assignment_group', 'rubric']
