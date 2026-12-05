@@ -480,11 +480,15 @@ export class CanvasClient {
     return response.data;
   }
 
-  async getUpcomingAssignments(limit: number = 10): Promise<CanvasAssignment[]> {
+  async getUpcomingAssignments(limit: number = 10, daysAhead: number = 7): Promise<CanvasAssignment[]> {
     const response = await this.client.get('/users/self/upcoming_events', {
       params: { limit }
     });
-    return response.data.filter((event: any) => event.assignment);
+    const cutoff = Date.now() + daysAhead * 60 * 60 * 1000;
+    return response.data
+      .filter((event: any) => event.assignment)
+      .filter((event: any) => new Date(event.assignment.due_at).getTime() > cutoff)
+      .slice(0, limit);
   }
 
   // ---------------------
