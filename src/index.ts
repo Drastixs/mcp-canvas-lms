@@ -43,6 +43,7 @@ import { dirname } from 'path';
 import { loadTokens, saveTokens, clearAccessToken, type StoredTokens } from './auth/token-store.js';
 import { fetchMobileCredentials } from './auth/mobile-verify.js';
 import { refreshAccessToken, RefreshTokenExpiredError } from './auth/token-refresh.js';
+import { bootstrapTokensFromEnv } from './auth/env-bootstrap.js';
 import { ensurePythonVenv } from './auth/setup-venv.js';
 import { runPythonAuth } from './auth/python-auth.js';
 
@@ -2340,6 +2341,11 @@ export async function main(): Promise<void> {
 
   let server: CanvasMCPServer | undefined;
   try {
+    try {
+      await bootstrapTokensFromEnv(process.env);
+    } catch (error) {
+      console.error('[Auth] Failed to use CANVAS_REFRESH_TOKEN:', error instanceof Error ? error.message : error);
+    }
     const config = loadConfigFromEnvironment(process.env);
     server = new CanvasMCPServer(config);
 
