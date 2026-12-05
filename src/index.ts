@@ -106,6 +106,17 @@ const RAW_TOOLS: Tool[] = [
     }
   },
   {
+    name: "canvas_get_grade_summary",
+    description: "Get total points earned, points possible and percentage for a course",
+    inputSchema: {
+      type: "object",
+      properties: {
+        course_id: { type: "number", description: "ID of the course" }
+      },
+      required: ["course_id"]
+    }
+  },
+  {
     name: "canvas_create_course",
     description: "Create a new course in Canvas",
     inputSchema: {
@@ -1487,6 +1498,16 @@ export class CanvasMCPServer {
             const courses = await this.client.listCourses(include_ended);
             return {
               content: [{ type: "text", text: this.serializeToolOutput(courses, includeRaw) }]
+            };
+          }
+
+          case "canvas_get_grade_summary": {
+            const { course_id } = args as { course_id: number };
+            if (!course_id) throw new Error("Missing required field: course_id");
+
+            const summary = await this.client.getCourseGradeSummary(course_id);
+            return {
+              content: [{ type: "text", text: this.serializeToolOutput(summary, includeRaw) }]
             };
           }
 
