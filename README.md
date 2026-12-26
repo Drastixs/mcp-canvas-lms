@@ -12,7 +12,7 @@ This repo is the single source for the server and its deployment. It includes th
 | Health check | `https://canvas-mcp.accelerateme.workers.dev/health` |
 | Platform | Cloudflare Workers, Worker name `canvas-mcp` |
 | Entry point and config | [`src/worker.ts`](src/worker.ts), [`wrangler.jsonc`](wrangler.jsonc) |
-| Version | 2.5.0, last deployed 2026-12-26 |
+| Version | 2.5.1, last deployed 2026-12-26 |
 | Transport | Streamable HTTP, `POST` only, JSON responses |
 | Default Canvas domain | `canvas.manchester.ac.uk` (`*.instructure.com` is also allowed) |
 | Tools | 37 read-only student tools |
@@ -77,6 +77,8 @@ Other formats: `--format json`, `--format claude` (a `claude mcp add` command), 
 `--domain <host>` sets the Canvas domain (default `canvas.manchester.ac.uk`).
 
 Use a separate login (Option 1) for each server that refreshes tokens. If two servers share one refresh token, each refresh cancels the access token of the other server. The Worker retries in this case, but a separate login is better.
+
+Many tool calls at the same time also cancel each other's access tokens, because each call refreshes. The Worker retries with random waits, so calls get slower rather than fail. A personal access token (type B) has no refresh and does not have this delay.
 
 ### Step 2: Keep the credentials in the client
 

@@ -97,6 +97,24 @@ describe("requests", () => {
   });
 });
 
+describe("parallel requests in one client", () => {
+  it("uses a token that another request already refreshed", async () => {
+    let valid = "token-1";
+    const refresh = vi.fn(async () => (valid = `token-${refresh.mock.calls.length + 1}`));
+    const client = newClient();
+    client.setOnUnauthorized(refresh);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const authorized = request.headers.get("authorization") === `Bearer ${valid}`;
+      // The planner's 401 arrives after the other request has finished its refresh.
+      if (!authorized && request.url.includes("planner")) await new Promise((resolve) => setTimeout(resolve, 30));
+      return authorized ? Response.json([]) : Response.json({ errors: [{ message: "Invalid access token." }] }, { status: 401 });
+    }));
+    await expect(client.getDashboard()).resolves.toEqual({ dashboard_cards: [], planner_items: [] });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("student fallbacks", () => {
   const modules = [{ id: 1, name: "Week 1", items: [
     { id: 11, type: "File", content_id: 501, title: "Slides.pdf", html_url: "u1" },
