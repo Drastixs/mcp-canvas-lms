@@ -20,6 +20,7 @@ import type { MCPServerConfig } from "./types.js";
 import type { CanvasAuthProvider } from "./auth/provider.js";
 import { FileTokenAuthProvider } from "./auth/file-provider.js";
 import { loadTokens } from "./auth/token-store.js";
+import { bootstrapTokensFromEnv } from "./auth/env-bootstrap.js";
 
 export { CanvasMCPCore, getToolsForToolsets, getToolset, parseToolsets, parseToolAllowlist, ALL_TOOLSETS } from "./server.js";
 
@@ -246,7 +247,7 @@ export function loadConfigFromEnvironment(env: Record<string, string | undefined
 
   return {
     name: "canvas-mcp-server",
-    version: "2.4.0",
+    version: "2.5.0",
     toolsets: parseToolsets(env.CANVAS_TOOLSETS),
     toolAllowlist: parseToolAllowlist(env.MCP_TOOL_ALLOWLIST),
     canvas: {
@@ -280,6 +281,9 @@ export async function main(): Promise<void> {
 
   let server: CanvasMCPServer | undefined;
   try {
+    await bootstrapTokensFromEnv(process.env).catch((error) => {
+      console.error("[Auth] Failed to use CANVAS_REFRESH_TOKEN:", error instanceof Error ? error.message : error);
+    });
     server = new CanvasMCPServer(loadConfigFromEnvironment(process.env));
 
     const shutdown = async (signal: string) => {

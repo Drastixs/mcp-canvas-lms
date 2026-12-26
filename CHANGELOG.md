@@ -5,9 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.5.0] - 2026-12-26
+
+### Added
+- `canvas_get_grade_summary`: points earned, points possible and percentage over graded assignments.
+- `days_ahead` on `canvas_get_upcoming_assignments`, and `all_students` on `canvas_get_course_grades`.
+- `CANVAS_REFRESH_TOKEN` signs in the Node server without a token file or browser.
+- Failed reads are retried, and `Retry-After` is honoured. The retry code existed but never ran.
+
+### Fixed
+- Lists longer than two pages contained duplicates, because later pages were fetched more than once. Lists now also use 100 items per page, which avoids the Workers subrequest limit.
+- `canvas_list_announcements` returned discussions instead of announcements.
+- `canvas_get_dashboard` and `canvas_get_user_grades` called Canvas endpoints that do not exist.
+- `canvas_list_calendar_events` ignored its dates, and failed on the Worker because Canvas returns a 500 for `/calendar_events` there. It now uses `/users/self/calendar_events`.
+- Requests to Canvas now send a `User-Agent`.
+- `canvas_get_course_grades` fetched every enrollment in the course. It now returns your own.
+- `canvas_get_discussion_topic` failed for anonymous discussions.
+- `canvas_list_files`, `canvas_list_pages`, `canvas_list_rubrics` and `canvas_get_rubric` failed for students when the course hides those tabs. They now use modules and assignments.
+- A permission error from Canvas no longer causes token refreshes.
 
 ### Changed
+- `canvas_get_upcoming_assignments` and `canvas_get_user_grades` return a shorter list with only the useful fields.
 - Merged `Drastixs/canvas-mcp-cloudflare` into this repo, with its history. This repo is now the source of the live Worker.
 - README documents the active deployment, the stateless design and what Workers Logs keeps.
 

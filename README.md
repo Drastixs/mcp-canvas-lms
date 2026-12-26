@@ -12,10 +12,10 @@ This repo is the single source for the server and its deployment. It includes th
 | Health check | `https://canvas-mcp.accelerateme.workers.dev/health` |
 | Platform | Cloudflare Workers, Worker name `canvas-mcp` |
 | Entry point and config | [`src/worker.ts`](src/worker.ts), [`wrangler.jsonc`](wrangler.jsonc) |
-| Version | 2.4.0, last deployed 2026-12-05 |
+| Version | 2.5.0, last deployed 2026-12-26 |
 | Transport | Streamable HTTP, `POST` only, JSON responses |
 | Default Canvas domain | `canvas.manchester.ac.uk` (`*.instructure.com` is also allowed) |
-| Tools | 36 read-only student tools |
+| Tools | 37 read-only student tools |
 | Access | Public URL with no access key. Each client sends its own Canvas credentials. |
 | Deploys | Manual: `npm run deploy`. A push to GitHub does not deploy. |
 
@@ -206,7 +206,9 @@ curl -s https://canvas-mcp.accelerateme.workers.dev/mcp \
 - Start with `canvas_list_courses` to get course IDs. Most other tools need `course_id`.
 - List tools show the first 5 items plus `count` and `has_more`. Send `"include_raw": true` to get all items.
 - `canvas_api` calls any Canvas REST endpoint (GET only on the public deployment). Use it for data that has no dedicated tool, for example `{"path": "courses/123/pages/week-1"}`.
-- The default tool set is read-only (36 tools). Write tools are off.
+- The default tool set is read-only (37 tools). Write tools are off.
+- Some courses hide their Files, Pages or Rubrics tab from students. The list tools then return what the course modules or assignments link to, marked with `"source": "modules"` or `"source": "assignments"`.
+- A course can also turn off a feature such as quizzes. Canvas then returns 403 or 404 with a message that says so.
 - Each tool call is independent. Do not expect the server to remember anything between calls.
 
 ---
@@ -289,6 +291,8 @@ CANVAS_DOMAIN=canvas.manchester.ac.uk node build/index.js        # stdio, uses ~
 MCP_TRANSPORT=streamable-http MCP_BEARER_TOKEN=change-me \
   CANVAS_DOMAIN=canvas.manchester.ac.uk node build/index.js       # stateless HTTP on 127.0.0.1:3000/mcp
 ```
+
+On a host that does not keep files (CI, cloud agents), set `CANVAS_REFRESH_TOKEN` and the server gets an access token at startup, with no browser login. `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` are optional.
 
 The Node HTTP mode has no MCP sessions, but it keeps the Canvas token on the server. It needs `MCP_BEARER_TOKEN`, also with Docker Compose (`MCP_BEARER_TOKEN=... docker compose up`). `MCP_HTTP_STATEFUL` no longer exists.
 
