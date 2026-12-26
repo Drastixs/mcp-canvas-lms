@@ -1,17 +1,44 @@
-# Canvas MCP on Cloudflare Workers (stateless)
+# Canvas LMS MCP server (stateless, on Cloudflare Workers)
 
-A [Model Context Protocol](https://modelcontextprotocol.io/) server for Canvas LMS that runs on Cloudflare Workers.
+A [Model Context Protocol](https://modelcontextprotocol.io/) server for Canvas LMS. The live deployment runs on Cloudflare Workers. The same code also runs locally with Node (stdio or HTTP).
 
-The server is **stateless**:
+This repo is the single source for the server and its deployment. It includes the code and history of the former `Drastixs/canvas-mcp-cloudflare` repo. It is a fork of [DMontgomery40/mcp-canvas-lms](https://github.com/DMontgomery40/mcp-canvas-lms) (MIT).
 
-- It issues no MCP session (no `Mcp-Session-Id`). Each HTTP request is complete on its own.
-- It stores nothing: no Durable Objects, KV, D1, R2 or files.
-- The **client keeps all Canvas credentials** and sends them in HTTP headers on every request. The Worker uses them for that one request and then discards them.
+## Active deployment
 
-Live endpoint: **`https://canvas-mcp.accelerateme.workers.dev/mcp`**
-(Health check: `https://canvas-mcp.accelerateme.workers.dev/health`)
+| | |
+| --- | --- |
+| MCP endpoint | **`https://canvas-mcp.accelerateme.workers.dev/mcp`** |
+| Health check | `https://canvas-mcp.accelerateme.workers.dev/health` |
+| Platform | Cloudflare Workers, Worker name `canvas-mcp` |
+| Entry point and config | [`src/worker.ts`](src/worker.ts), [`wrangler.jsonc`](wrangler.jsonc) |
+| Version | 2.4.0, last deployed 2026-12-05 |
+| Transport | Streamable HTTP, `POST` only, JSON responses |
+| Default Canvas domain | `canvas.manchester.ac.uk` (`*.instructure.com` is also allowed) |
+| Tools | 36 read-only student tools |
+| Access | Public URL with no access key. Each client sends its own Canvas credentials. |
+| Deploys | Manual: `npm run deploy`. A push to GitHub does not deploy. |
 
-This repo is a fork of [Drastixs/mcp-canvas-lms](https://github.com/Drastixs/mcp-canvas-lms) (branch `home-lab-deploy`), which is a fork of [DMontgomery40/mcp-canvas-lms](https://github.com/DMontgomery40/mcp-canvas-lms) (MIT).
+## Stateless design
+
+Each HTTP request to the Worker is complete on its own:
+
+- **No MCP sessions.** The server never issues an `Mcp-Session-Id`. `GET` and `DELETE` return 405, and a client can call a tool without a prior `initialize`.
+- **No storage.** The Worker has no Durable Objects, KV, D1, R2 or files.
+- **No shared objects.** Each request gets a new Canvas client, MCP server and transport. They are discarded after the response, so any Worker instance can answer any request.
+- **The client keeps the Canvas credentials** and sends them in HTTP headers on every request. An access token that the Worker gets from a refresh token is used for that request only.
+
+Logs are the one thing that is kept. Workers Logs is on (`observability` in `wrangler.jsonc`), so Cloudflare keeps request metadata for up to 7 days. See [Security notes](#security-notes).
+
+How each way to run the server compares:
+
+| Mode | MCP sessions | Where the Canvas credentials are |
+| --- | --- | --- |
+| Cloudflare Worker (live) | None | In the client. Sent on each request, never stored. |
+| Node, `MCP_TRANSPORT=streamable-http` | None | On the server: `CANVAS_API_TOKEN` or `~/.canvas-mcp/tokens.json`. Single user. |
+| Node, stdio (default) | One local process per client | On your computer: `CANVAS_API_TOKEN` or `~/.canvas-mcp/tokens.json`. |
+
+Only the Worker is stateless for credentials too. The Node modes are for one user and must keep a token to work.
 
 ---
 
@@ -34,7 +61,7 @@ Do **not** send a short-lived OAuth access token by itself. Canvas cancels the o
 **To get type A credentials**, run this on the user's computer (it needs Node 18+, and Python 3 for the login):
 
 ```bash
-git clone https://github.com/Drastixs/canvas-mcp-cloudflare && cd canvas-mcp-cloudflare
+git clone https://github.com/Drastixs/mcp-canvas-lms && cd mcp-canvas-lms
 npm install
 
 # Option 1: a new login only for this client (recommended).
@@ -246,7 +273,8 @@ Other commands: `npm run dev:worker` (local Worker on port 8787), `npm run tail`
 
 ## Security notes
 
-- Credentials go over HTTPS in headers. The Worker does not log header values or tokens. It logs only the Canvas API path of each call.
+- Credentials go over HTTPS in headers. The Worker code does not log header values or tokens. It logs tool names, Canvas API paths (these can include course IDs) and error messages.
+- Workers Logs also records each request's metadata, including its headers and the client IP address. Cloudflare [redacts](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) headers whose names contain `auth`, `key`, `secret` or `token`, which covers every credential header here. `X-Canvas-Client-Id` and `X-Canvas-Domain` are not redacted. To stop this, set `observability.logs.invocation_logs` to `false` in `wrangler.jsonc` and deploy again.
 - The domain allowlist stops the Worker from being used to send requests to other hosts.
 - Anyone who has your refresh credentials can read your Canvas. Keep them as you would keep a password. To revoke them, delete the "Pixel 7" integration in Canvas → Account → Settings → Approved Integrations.
 - Write operations are off by default. Turn them on only for a private deployment that has `MCP_ACCESS_KEY` set.
@@ -262,7 +290,7 @@ MCP_TRANSPORT=streamable-http MCP_BEARER_TOKEN=change-me \
   CANVAS_DOMAIN=canvas.manchester.ac.uk node build/index.js       # stateless HTTP on 127.0.0.1:3000/mcp
 ```
 
-The Node HTTP mode is also stateless now (no sessions). It keeps the Canvas token on the server and needs `MCP_BEARER_TOKEN`.
+The Node HTTP mode has no MCP sessions, but it keeps the Canvas token on the server. It needs `MCP_BEARER_TOKEN`, also with Docker Compose (`MCP_BEARER_TOKEN=... docker compose up`). `MCP_HTTP_STATEFUL` no longer exists.
 
 ## License
 
