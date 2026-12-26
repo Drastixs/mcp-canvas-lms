@@ -247,7 +247,7 @@ export function loadConfigFromEnvironment(env: Record<string, string | undefined
 
   return {
     name: "canvas-mcp-server",
-    version: "2.5.0",
+    version: "2.5.1",
     toolsets: parseToolsets(env.CANVAS_TOOLSETS),
     toolAllowlist: parseToolAllowlist(env.MCP_TOOL_ALLOWLIST),
     canvas: {

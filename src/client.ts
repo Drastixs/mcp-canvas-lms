@@ -44,6 +44,7 @@ import {
 const USER_AGENT = 'canvas-mcp-server (+https://github.com/Drastixs/mcp-canvas-lms)';
 const PAGE_SIZE = 100;
 const MAX_RETRY_AFTER_MS = 10_000;
+const MAX_AUTH_WAIT_MS = 6_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class CanvasClient {
@@ -55,6 +56,7 @@ export class CanvasClient {
   private authRetries: number = 1;
   private onUnauthorized?: () => Promise<string | null>;
   private refreshPromise: Promise<string | null> | null = null;
+  private refreshedAuthorization?: string;
 
   constructor(
     token: string | undefined,
@@ -143,7 +145,19 @@ export class CanvasClient {
         if (this.isTokenRejected(error) && config && (config.__authRetries ?? 0) < this.authRetries && this.onUnauthorized) {
           config.__authRetries = (config.__authRetries ?? 0) + 1;
           if (config.__authRetries > 1) {
-            await this.sleep(100 + Math.floor(Math.random() * 400 * config.__authRetries));
+            // Random waits that grow, so parallel requests stop cancelling each other's tokens.
+            const maxWait = Math.min(MAX_AUTH_WAIT_MS, 250 * 2 ** config.__authRetries);
+            await this.sleep(100 + Math.floor(Math.random() * maxWait));
+          }
+
+          // Another request of this client already got a newer token. A second
+          // refresh would cancel that token, so use it.
+          const currentAuthorization = this.client.defaults.headers.common['Authorization'];
+          if (!this.refreshPromise && this.refreshedAuthorization &&
+              this.refreshedAuthorization === currentAuthorization &&
+              config.headers['Authorization'] !== currentAuthorization) {
+            config.headers['Authorization'] = currentAuthorization;
+            return this.client.request(config);
           }
 
           // Mutex: if a refresh is already in flight, wait for it
@@ -156,6 +170,7 @@ export class CanvasClient {
           const newToken = await this.refreshPromise;
           if (newToken) {
             this.updateToken(newToken);
+            this.refreshedAuthorization = `Bearer ${newToken}`;
             config.headers['Authorization'] = `Bearer ${newToken}`;
             return this.client.request(config);
           }
