@@ -110,6 +110,17 @@ const RAW_TOOLS: Tool[] = [
     }
   },
   {
+    name: "canvas_get_grade_summary",
+    description: "Get your points earned, points possible and percentage over the graded assignments in a course (ignores assignment group weights)",
+    inputSchema: {
+      type: "object",
+      properties: {
+        course_id: { type: "number", description: "ID of the course" }
+      },
+      required: ["course_id"]
+    }
+  },
+  {
     name: "canvas_create_course",
     description: "Create a new course in Canvas",
     inputSchema: {
@@ -398,7 +409,8 @@ const RAW_TOOLS: Tool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        limit: { type: "number", description: "Maximum number of assignments to return" }
+        limit: { type: "number", description: "Maximum number of assignments to return (default 10)" },
+        days_ahead: { type: "number", description: "Only include assignments due within this many days (default 7)" }
       },
       required: []
     }
@@ -407,7 +419,7 @@ const RAW_TOOLS: Tool[] = [
   // Dashboard
   {
     name: "canvas_get_dashboard",
-    description: "Get user's dashboard information",
+    description: "Get dashboard course cards and planner items for the next 14 days",
     inputSchema: {
       type: "object",
       properties: {},
@@ -427,18 +439,19 @@ const RAW_TOOLS: Tool[] = [
   // Grades
   {
     name: "canvas_get_course_grades",
-    description: "Get grades for a course",
+    description: "Get your enrollment and grades for a course",
     inputSchema: {
       type: "object",
       properties: {
-        course_id: { type: "number", description: "ID of the course" }
+        course_id: { type: "number", description: "ID of the course" },
+        all_students: { type: "boolean", description: "Get every student's grades (teachers only)" }
       },
       required: ["course_id"]
     }
   },
   {
     name: "canvas_get_user_grades",
-    description: "Get all grades for the current user",
+    description: "Get the current user's overall grade in every course",
     inputSchema: {
       type: "object",
       properties: {},
@@ -897,6 +910,7 @@ const LIST_RESULT_TOOLS = new Set([
   "canvas_get_upcoming_assignments",
   "canvas_get_dashboard_cards",
   "canvas_get_course_grades",
+  "canvas_get_user_grades",
   "canvas_get_account_reports"
 ]);
 
@@ -986,6 +1000,7 @@ const DEFAULT_READ_ONLY_TOOLS = new Set([
   "canvas_get_dashboard_cards",
   "canvas_get_course_grades",
   "canvas_get_user_grades",
+  "canvas_get_grade_summary",
   "canvas_get_user_profile",
   "canvas_list_modules",
   "canvas_get_module",
@@ -1699,8 +1714,8 @@ export class CanvasMCPCore {
           }
 
           case "canvas_get_upcoming_assignments": {
-            const { limit = 10 } = args as { limit?: number };
-            const assignments = await this.client.getUpcomingAssignments(limit);
+            const { limit = 10, days_ahead = 7 } = args as { limit?: number; days_ahead?: number };
+            const assignments = await this.client.getUpcomingAssignments(limit, days_ahead);
             return {
               content: [{ type: "text", text: this.serializeToolOutput(assignments, includeRaw) }]
             };
@@ -1750,12 +1765,22 @@ export class CanvasMCPCore {
 
           // Grades
           case "canvas_get_course_grades": {
-            const { course_id } = args as { course_id: number };
+            const { course_id, all_students = false } = args as { course_id: number; all_students?: boolean };
             if (!course_id) throw new Error("Missing required field: course_id");
             
-            const grades = await this.client.getCourseGrades(course_id);
+            const grades = await this.client.getCourseGrades(course_id, all_students);
             return {
               content: [{ type: "text", text: this.serializeToolOutput(grades, includeRaw) }]
+            };
+          }
+
+          case "canvas_get_grade_summary": {
+            const { course_id } = args as { course_id: number };
+            if (!course_id) throw new Error("Missing required field: course_id");
+
+            const summary = await this.client.getCourseGradeSummary(course_id);
+            return {
+              content: [{ type: "text", text: this.serializeToolOutput(summary, includeRaw) }]
             };
           }
 

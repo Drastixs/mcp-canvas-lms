@@ -1,6 +1,6 @@
 {
   "name": "canvas-mcp-server",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Stateless Canvas LMS MCP server for Cloudflare Workers, with local Node modes. MCP clients keep their own Canvas credentials and send them on each request.",
   "type": "module",
   "main": "build/index.js",

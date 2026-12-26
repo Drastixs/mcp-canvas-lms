@@ -35,7 +35,7 @@ interface WorkerContext {
 }
 
 const SERVER_NAME = "canvas-mcp-server";
-const SERVER_VERSION = "2.4.0";
+const SERVER_VERSION = "2.5.0";
 const MCP_PATH = "/mcp";
 const MAX_REQUEST_BYTES = 1_048_576;
 
@@ -199,7 +199,7 @@ async function handleMcp(request: Request, env: Env, ctx: WorkerContext, cors: R
     retryDelay: config.canvas.retryDelay,
     timeout: config.canvas.timeout,
     adapter: "fetch",
-    authRetries: 3
+    authRetries: 6
   });
 
   const server = new CanvasMCPCore(config, client, auth).createProtocolServer();

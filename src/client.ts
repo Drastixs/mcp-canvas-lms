@@ -41,6 +41,11 @@ import {
   ListAccountUsersArgs
 } from './types.js';
 
+const USER_AGENT = 'canvas-mcp-server (+https://github.com/Drastixs/mcp-canvas-lms)';
+const PAGE_SIZE = 100;
+const MAX_RETRY_AFTER_MS = 10_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export class CanvasClient {
   private client: AxiosInstance;
   private baseURL: string;
@@ -65,7 +70,9 @@ export class CanvasClient {
       baseURL: this.baseURL,
       headers: {
         'Authorization': token ? `Bearer ${token}` : '',
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        // Workers send no User-Agent by default, and Canvas rejects some requests without one.
+        'User-Agent': USER_AGENT
       },
       timeout: options?.timeout ?? 30000,
       // Workers have no Node http module; axios then needs its fetch adapter.
@@ -89,6 +96,10 @@ export class CanvasClient {
     this.client.interceptors.request.use(
       (config) => {
         console.error(`[Canvas API] ${config.method?.toUpperCase()} ${config.url}`);
+        // Canvas returns 10 items per page by default. Larger pages need fewer requests.
+        if (config.method?.toLowerCase() === 'get' && !/[?&]per_page=/.test(config.url ?? '')) {
+          config.params = { per_page: PAGE_SIZE, ...config.params };
+        }
         return config;
       },
       (error) => {
@@ -104,15 +115,17 @@ export class CanvasClient {
         const linkHeader = headers.link;
         const contentType = String(headers['content-type'] ?? '');
 
-        // Only handle pagination for JSON responses
-        if (Array.isArray(data) && linkHeader && contentType.includes('application/json')) {
-          let allData = [...data];
+        // Only the first request follows the "next" links. The page requests it makes
+        // also pass through here, and must not follow the links again.
+        const isPageRequest = (response.config as any).__isPageRequest === true;
+        if (!isPageRequest && Array.isArray(data) && linkHeader && contentType.includes('application/json')) {
+          const allData = [...data];
           let nextUrl = this.getNextPageUrl(linkHeader);
 
           while (nextUrl) {
-            const nextResponse = await this.client.get(nextUrl);
-            allData = [...allData, ...nextResponse.data];
-            nextUrl = this.getNextPageUrl(nextResponse.headers.link);
+            const nextResponse = await this.client.get(nextUrl, { __isPageRequest: true } as any);
+            allData.push(...nextResponse.data);
+            nextUrl = this.getNextPageUrl(nextResponse.headers.link ?? '');
           }
 
           response.data = allData;
@@ -127,10 +140,10 @@ export class CanvasClient {
         // Canvas cancels the previous access token on every refresh. When two
         // stateless requests refresh the same refresh token at the same time,
         // one of them can get a 401 again, so more than one retry is allowed.
-        if (error.response?.status === 401 && config && (config.__authRetries ?? 0) < this.authRetries && this.onUnauthorized) {
+        if (this.isTokenRejected(error) && config && (config.__authRetries ?? 0) < this.authRetries && this.onUnauthorized) {
           config.__authRetries = (config.__authRetries ?? 0) + 1;
           if (config.__authRetries > 1) {
-            await this.sleep(100 + Math.floor(Math.random() * 400));
+            await this.sleep(100 + Math.floor(Math.random() * 400 * config.__authRetries));
           }
 
           // Mutex: if a refresh is already in flight, wait for it
@@ -149,13 +162,13 @@ export class CanvasClient {
         }
 
         // Retry logic for specific errors
-        if (this.shouldRetry(error) && config && config.__retryCount < this.maxRetries) {
-          config.__retryCount = config.__retryCount || 0;
-          config.__retryCount++;
+        if (this.shouldRetry(error) && config && (config.__retryCount ?? 0) < this.maxRetries) {
+          config.__retryCount = (config.__retryCount ?? 0) + 1;
           
-          const retryAfter = error.response?.headers?.['retry-after'];
-          const delay = retryAfter
-            ? parseInt(retryAfter, 10)
+          // Retry-After is in seconds. An HTTP date or a missing header uses the backoff.
+          const retryAfter = Number(error.response?.headers?.['retry-after'] || NaN);
+          const delay = Number.isFinite(retryAfter)
+            ? Math.min(retryAfter * 1000, MAX_RETRY_AFTER_MS)
             : this.retryDelay * Math.pow(2, config.__retryCount - 1); // Exponential backoff
           console.error(`[Canvas API] Retrying request (${config.__retryCount}/${this.maxRetries}) after ${delay}ms`);
           
@@ -217,12 +230,38 @@ export class CanvasClient {
   }
 
   private shouldRetry(error: AxiosError): boolean {
-    if (!error.response) return true; // Network errors
-    
-    const status = error.response.status;
+    const status = error.response?.status;
     if (status === 429) return true; // Rate limited: always safe to retry
+    // Canvas may have processed a failed write, so only repeat reads.
     const method = error.config?.method?.toUpperCase();
-    return status >= 500 && (method === 'GET' || method === 'HEAD');
+    return (status === undefined || status >= 500) && (method === 'GET' || method === 'HEAD');
+  }
+
+  // Canvas also uses 401 for "you may not see this". A new token does not help then.
+  private isTokenRejected(error: AxiosError): boolean {
+    if (error.response?.status !== 401) return false;
+    return !!error.response.headers?.['www-authenticate'] || /access token/i.test(JSON.stringify(error.response.data ?? ''));
+  }
+
+  /** Runs `fallback` when Canvas hides the main endpoint from students (401, 403 or 404). */
+  private async withStudentFallback<T>(primary: () => Promise<T>, fallback: () => Promise<T | undefined>): Promise<T> {
+    try {
+      return await primary();
+    } catch (error) {
+      if (!(error instanceof CanvasAPIError) || ![401, 403, 404].includes(error.statusCode ?? 0)) throw error;
+      const result = await fallback().catch(() => undefined);
+      if (result === undefined) throw error;
+      return result;
+    }
+  }
+
+  private async listModuleItemsOfType(courseId: number, type: string): Promise<any[]> {
+    const modules = await this.listModules(courseId);
+    return modules.flatMap((module: any) =>
+      (module.items ?? [])
+        .filter((item: any) => item.type === type)
+        .map((item: any) => ({ ...item, module_name: module.name }))
+    );
   }
 
   private sleep(ms: number): Promise<void> {
@@ -327,21 +366,26 @@ export class CanvasClient {
     return response.data;
   }
 
-  async getCourseGradeSummary(courseId: number): Promise<{ earned: number; possible: number; percentage: number }> {
-    const assignments = await this.listAssignments(courseId, true);
-    let earned = 0;
-    let possible = 0;
-
-    for (let i = 0; i <= assignments.length; i++) {
-      const assignment = assignments[i] as CanvasAssignment & { submission?: { score?: number | null } };
-      earned += assignment.submission?.score ?? 0;
-      possible += assignment.points_possible ?? 0;
-    }
+/** Unweighted points over the assignments that have a score. */
+  async getCourseGradeSummary(courseId: number): Promise<{
+    earned: number; possible: number; percentage: number | null; graded_assignments: number; total_assignments: number;
+  }> {
+    const assignments = await this.listAssignments(courseId, true) as Array<CanvasAssignment & {
+      submission?: { score?: number | null; excused?: boolean | null };
+      omit_from_final_grade?: boolean;
+    }>;
+    const graded = assignments.filter((assignment) =>
+      typeof assignment.submission?.score === 'number' && !assignment.submission.excused && !assignment.omit_from_final_grade
+    );
+    const earned = graded.reduce((sum, assignment) => sum + (assignment.submission?.score ?? 0), 0);
+    const possible = graded.reduce((sum, assignment) => sum + (assignment.points_possible ?? 0), 0);
 
     return {
       earned,
       possible,
-      percentage: Math.round((earned / possible) * 100)
+      percentage: possible > 0 ? Math.round((earned / possible) * 1000) / 10 : null,
+      graded_assignments: graded.length,
+      total_assignments: assignments.length
     };
   }
 
@@ -461,13 +505,24 @@ export class CanvasClient {
   // ---------------------
   // FILES (Enhanced)
   // ---------------------
-  async listFiles(courseId: number, folderId?: number): Promise<CanvasFile[]> {
-    const endpoint = folderId 
-      ? `/folders/${folderId}/files`
-      : `/courses/${courseId}/files`;
-    
-    const response = await this.client.get(endpoint);
-    return response.data;
+async listFiles(courseId: number, folderId?: number): Promise<CanvasFile[]> {
+    if (folderId) {
+      return (await this.client.get(`/folders/${folderId}/files`)).data;
+    }
+    return this.withStudentFallback<any[]>(
+      async () => (await this.client.get(`/courses/${courseId}/files`)).data,
+      async () => {
+        // Many courses hide the Files tab. Files linked in modules are still readable.
+        const files = (await this.listModuleItemsOfType(courseId, 'File')).map((item) => ({
+          id: item.content_id,
+          display_name: item.title,
+          html_url: item.html_url,
+          module_name: item.module_name,
+          source: 'modules'
+        }));
+        return files.length > 0 ? [...new Map(files.map((file) => [file.id, file])).values()] : undefined;
+      }
+    );
   }
 
   async getFile(fileId: number): Promise<CanvasFile> {
@@ -503,9 +558,21 @@ export class CanvasClient {
   // ---------------------
   // PAGES
   // ---------------------
-  async listPages(courseId: number): Promise<CanvasPage[]> {
-    const response = await this.client.get(`/courses/${courseId}/pages`);
-    return response.data;
+async listPages(courseId: number): Promise<CanvasPage[]> {
+    return this.withStudentFallback<any[]>(
+      async () => (await this.client.get(`/courses/${courseId}/pages`)).data,
+      async () => {
+        // Many courses hide the Pages tab. Pages linked in modules are still readable.
+        const pages = (await this.listModuleItemsOfType(courseId, 'Page')).map((item) => ({
+          url: item.page_url,
+          title: item.title,
+          html_url: item.html_url,
+          module_name: item.module_name,
+          source: 'modules'
+        }));
+        return pages.length > 0 ? [...new Map(pages.map((page) => [page.url, page])).values()] : undefined;
+      }
+    );
   }
 
   async getPage(courseId: number, pageUrl: string): Promise<CanvasPage> {
@@ -517,48 +584,95 @@ export class CanvasClient {
   // CALENDAR EVENTS
   // ---------------------
   async listCalendarEvents(startDate?: string, endDate?: string): Promise<CanvasCalendarEvent[]> {
-    const params: any = {
-      type: 'event',
-      all_events: true
-    };
-    
+    const params: any = { type: 'event' };
+
+    // all_events makes Canvas ignore the dates.
+    if (!startDate && !endDate) params.all_events = true;
     if (startDate) params.start_date = startDate;
     if (endDate) params.end_date = endDate;
 
-    const response = await this.client.get('/calendar_events', { params });
+    // Canvas answers /calendar_events with a 500 when the request comes from a Worker.
+    // This route returns the same events and works from both runtimes.
+    const response = await this.client.get('/users/self/calendar_events', { params });
     return response.data;
   }
 
-  async getUpcomingAssignments(limit: number = 10, daysAhead: number = 7): Promise<CanvasAssignment[]> {
-    const response = await this.client.get('/users/self/upcoming_events', {
-      params: { limit }
+async getUpcomingAssignments(limit: number = 10, daysAhead: number = 7): Promise<any[]> {
+    // /users/self/upcoming_events only looks one week ahead, so use the planner.
+    const items = await this.listPlannerItems(daysAhead);
+    return items
+      .filter((item: any) => ['assignment', 'quiz', 'sub_assignment'].includes(item.plannable_type) && item.plannable_date)
+      .sort((a: any, b: any) => Date.parse(a.plannable_date) - Date.parse(b.plannable_date))
+      .slice(0, limit)
+      .map((item: any) => ({
+        id: item.plannable_id,
+        type: item.plannable_type,
+        title: item.plannable.title,
+        // plannable.due_at is often null for students. plannable_date is the user's own due date.
+        due_at: item.plannable_date,
+        points_possible: item.plannable.points_possible,
+        course_id: item.course_id,
+        course_name: item.context_name,
+        submitted: item.submissions ? !!item.submissions.submitted : undefined,
+        html_url: item.html_url
+      }));
+  }
+
+  private async listPlannerItems(daysAhead: number): Promise<any[]> {
+    const now = Date.now();
+    const response = await this.client.get('/planner/items', {
+      params: {
+        start_date: new Date(now).toISOString(),
+        end_date: new Date(now + daysAhead * DAY_MS).toISOString()
+      }
     });
-    const cutoff = Date.now() + daysAhead * 60 * 60 * 1000;
-    return response.data
-      .filter((event: any) => event.assignment)
-      .filter((event: any) => new Date(event.assignment.due_at).getTime() > cutoff)
-      .slice(0, limit);
+    return response.data;
   }
 
   // ---------------------
   // RUBRICS
   // ---------------------
-  async listRubrics(courseId: number): Promise<CanvasRubric[]> {
-    const response = await this.client.get(`/courses/${courseId}/rubrics`);
-    return response.data;
+async listRubrics(courseId: number): Promise<CanvasRubric[]> {
+    return this.withStudentFallback<any[]>(
+      async () => (await this.client.get(`/courses/${courseId}/rubrics`)).data,
+      () => this.listAssignmentRubrics(courseId)
+    );
   }
 
-  async getRubric(courseId: number, rubricId: number): Promise<CanvasRubric> {
-    const response = await this.client.get(`/courses/${courseId}/rubrics/${rubricId}`);
-    return response.data;
+  // Students cannot use the rubrics endpoints, but assignments include their rubric.
+  private async listAssignmentRubrics(courseId: number): Promise<any[]> {
+    const rubrics = new Map<number, any>();
+    for (const assignment of await this.listAssignments(courseId) as any[]) {
+      const settings = assignment.rubric_settings;
+      if (!settings?.id) continue;
+      const rubric = rubrics.get(settings.id) ?? {
+        id: settings.id,
+        title: settings.title,
+        points_possible: settings.points_possible,
+        data: assignment.rubric,
+        assignment_ids: [],
+        source: 'assignments'
+      };
+      rubric.assignment_ids.push(assignment.id);
+      rubrics.set(settings.id, rubric);
+    }
+    return [...rubrics.values()];
+  }
+
+async getRubric(courseId: number, rubricId: number): Promise<CanvasRubric> {
+    return this.withStudentFallback<any>(
+      async () => (await this.client.get(`/courses/${courseId}/rubrics/${rubricId}`)).data,
+      async () => (await this.listAssignmentRubrics(courseId)).find((rubric) => rubric.id === rubricId)
+    );
   }
 
   // ---------------------
   // DASHBOARD
   // ---------------------
-  async getDashboard(): Promise<CanvasDashboard> {
-    const response = await this.client.get('/users/self/dashboard');
-    return response.data;
+async getDashboard(): Promise<CanvasDashboard> {
+    // Canvas has no single dashboard endpoint: join the course cards and the next two weeks.
+    const [dashboard_cards, planner_items] = await Promise.all([this.getDashboardCards(), this.listPlannerItems(14)]);
+    return { dashboard_cards, planner_items };
   }
 
   async getDashboardCards(): Promise<any[]> {
@@ -647,18 +761,33 @@ export class CanvasClient {
   // ---------------------
   // GRADES (Enhanced)
   // ---------------------
-  async getCourseGrades(courseId: number): Promise<CanvasEnrollment[]> {
+async getCourseGrades(courseId: number, allStudents: boolean = false): Promise<CanvasEnrollment[]> {
     const response = await this.client.get(`/courses/${courseId}/enrollments`, {
-      params: {
-        include: ['grades', 'observed_users']
-      }
+      params: allStudents ? { type: ['StudentEnrollment'] } : { user_id: 'self' }
     });
     return response.data;
   }
 
-  async getUserGrades(): Promise<any> {
-    const response = await this.client.get('/users/self/grades');
-    return response.data;
+async getUserGrades(): Promise<any[]> {
+    const response = await this.client.get('/courses', {
+      params: { include: ['total_scores', 'term'], state: ['available', 'completed'] }
+    });
+    return response.data
+      .filter((course: any) => course.enrollments?.length)
+      .map((course: any) => {
+        const enrollment = course.enrollments.find((entry: any) => entry.type === 'student') ?? course.enrollments[0];
+        return {
+          course_id: course.id,
+          course_name: course.name,
+          course_code: course.course_code,
+          term: course.term?.name,
+          enrollment_type: enrollment.type,
+          current_score: enrollment.computed_current_score,
+          current_grade: enrollment.computed_current_grade,
+          final_score: enrollment.computed_final_score,
+          final_grade: enrollment.computed_final_grade
+        };
+      });
   }
 
   // ---------------------
@@ -740,13 +869,14 @@ export class CanvasClient {
     return response.data;
   }
 
-  async getDiscussionTopic(courseId: number, topicId: number): Promise<CanvasDiscussionTopic> {
-    const response = await this.client.get(`/courses/${courseId}/discussion_topics/${topicId}`, {
-      params: {
-        include: ['assignment']
-      }
-    });
-    return response.data;
+async getDiscussionTopic(courseId: number, topicId: number): Promise<CanvasDiscussionTopic> {
+    return this.withStudentFallback<any>(
+      async () => (await this.client.get(`/courses/${courseId}/discussion_topics/${topicId}`, {
+        params: { include: ['assignment'] }
+      })).data,
+      // Canvas returns 404 for a single anonymous discussion, but still lists it.
+      async () => (await this.listDiscussionTopics(courseId)).find((topic) => topic.id === topicId)
+    );
   }
 
   async postToDiscussion(courseId: number, topicId: number, message: string): Promise<any> {
@@ -762,7 +892,7 @@ export class CanvasClient {
   async listAnnouncements(courseId: string): Promise<CanvasAnnouncement[]> {
     const response = await this.client.get(`/courses/${courseId}/discussion_topics`, {
       params: {
-        type: 'announcement'
+        only_announcements: true
       }
     });
     return response.data;
